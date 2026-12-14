@@ -1,18 +1,22 @@
-"""Modal access screen for the Lumeed QScan kill switch."""
+"""In-window access overlay for the Lumeed QScan kill switch.
+
+This is a child widget, not a top-level dialog: it fills the QScan content area
+only, so it never covers the Windows desktop, taskbar, or other applications.
+"""
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QEvent, pyqtSignal
-from PyQt6.QtGui import QFont, QIcon, QPixmap
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from paths import BASE_DIR
@@ -20,35 +24,20 @@ from version import __version__
 from .styles import THEME_LIGHT, get_palette_dict
 
 
-class AccessDialog(QDialog):
-    """Full modal screen shown while access is being verified or blocked."""
+class AccessOverlay(QWidget):
+    """Full-content access screen shown while QScan is verifying or blocked."""
 
     check_requested = pyqtSignal()
 
     def __init__(self, theme: str = THEME_LIGHT, parent=None):
         super().__init__(parent)
-        self._allow_close = False
         self._theme = theme
+        self.setObjectName("accessOverlay")
         self._setup_ui()
         self.apply_theme(theme)
         self.show_verifying()
 
     def _setup_ui(self) -> None:
-        self.setWindowTitle("Lumeed QScan — Access")
-        self.setWindowFlags(
-            Qt.WindowType.Dialog
-            | Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-        )
-        self.setModal(True)
-        self.setWindowModality(Qt.WindowModality.ApplicationModal)
-        self.setMinimumSize(580, 450)
-        self.resize(620, 500)
-
-        icon_path = BASE_DIR / "Lumeed Logo.png"
-        if icon_path.exists():
-            self.setWindowIcon(QIcon(str(icon_path)))
-
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 24, 24, 24)
 
@@ -131,7 +120,7 @@ class AccessDialog(QDialog):
 
         self.setStyleSheet(
             f"""
-            QDialog {{
+            QWidget#accessOverlay {{
                 background-color: {p['bg_window']};
             }}
             QFrame#accessCard {{
@@ -163,7 +152,6 @@ class AccessDialog(QDialog):
         )
 
     def show_verifying(self) -> None:
-        self._allow_close = False
         self.title_label.setText("Checking access…")
         self.message_label.setText(
             "Verifying this copy of Lumeed QScan with the Lumeed control service."
@@ -176,7 +164,6 @@ class AccessDialog(QDialog):
         self.check_btn.setEnabled(True)
 
     def show_locked(self, message: str) -> None:
-        self._allow_close = False
         self.title_label.setText("Application locked")
         self.message_label.setText(message)
         self.detail_label.setText(
@@ -189,7 +176,6 @@ class AccessDialog(QDialog):
         self.close_btn.show()
 
     def show_unverified(self, error: str) -> None:
-        self._allow_close = False
         self.title_label.setText("Unable to verify access")
         self.message_label.setText(
             "Internet access is required to confirm this application's status. "
@@ -204,13 +190,6 @@ class AccessDialog(QDialog):
         self.check_btn.setText("Check again")
         self.close_btn.show()
 
-    def show_unlocked(self) -> None:
-        self._allow_close = True
-        self.accept()
-
-    def allow_close(self) -> None:
-        self._allow_close = True
-
     def set_checking(self) -> None:
         self.check_btn.setEnabled(False)
         self.check_btn.setText("Checking…")
@@ -222,49 +201,10 @@ class AccessDialog(QDialog):
         self.check_requested.emit()
 
     def _on_close_app(self) -> None:
-        self._allow_close = True
-        parent = self.parent()
-        if parent is not None:
-            parent.close()
-        else:
-            app = QApplication.instance()
-            if app is not None:
-                app.quit()
-
-    def closeEvent(self, event) -> None:
-        if not self._allow_close:
-            event.ignore()
+        window = self.window()
+        if window is not None:
+            window.close()
             return
-        super().closeEvent(event)
-
-    def reject(self) -> None:
-        if not self._allow_close:
-            return
-        super().reject()
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._cover_parent()
-        parent = self.parent()
-        if parent is not None:
-            parent.installEventFilter(self)
-        self.raise_()
-        self.activateWindow()
-
-    def _cover_parent(self) -> None:
-        parent = self.parent()
-        if parent is None:
-            return
-        try:
-            self.setGeometry(parent.frameGeometry())
-        except Exception:
-            pass
-
-    def eventFilter(self, obj, event):
-        if (
-            obj is self.parent()
-            and self.isVisible()
-            and event.type() in (QEvent.Type.Resize, QEvent.Type.Move)
-        ):
-            self._cover_parent()
-        return super().eventFilter(obj, event)
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()

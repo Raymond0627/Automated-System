@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import (
     QMainWindow, QTabWidget, QWidget, QVBoxLayout, QLabel, QStatusBar,
-    QMessageBox
+    QMessageBox, QStackedWidget
 )
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QFont, QIcon
@@ -19,7 +19,7 @@ from .dashboard_tab import DashboardTab
 from .review_tab import ReviewTab
 from .settings_tab import SettingsTab
 from .update_dialog import UpdateDialog
-from .access_dialog import AccessDialog
+from .access_dialog import AccessOverlay
 from .access_service import AccessControlService
 from access_control import AccessStatus
 from updater import UpdateCheckWorker
@@ -42,7 +42,7 @@ class MainWindow(QMainWindow):
         self._update_worker = None
         self._access_started = False
         self._access_service = None
-        self._access_dialog = None
+        self._access_overlay = None
         self._last_access_status = AccessStatus.VERIFYING
         self._setup_ui()
 
@@ -56,28 +56,31 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self._start_access_control)
 
     def _start_access_control(self):
-        if self._access_dialog is not None:
+        if self._access_overlay is not None:
             return
 
-        self._access_dialog = AccessDialog(
+        self._access_overlay = AccessOverlay(
             self.config.get("theme", THEME_LIGHT), self
         )
-        self._access_dialog.check_requested.connect(self._on_access_check_requested)
-        self._access_dialog.show_verifying()
-        self._access_dialog.show()
+        self._access_overlay.check_requested.connect(self._on_access_check_requested)
+        self._access_overlay.show_verifying()
+        self.stack.addWidget(self._access_overlay)
+        self.stack.setCurrentWidget(self._access_overlay)
+        self.tabs.setEnabled(False)
+        self.statusBar().hide()
 
         self._access_service = AccessControlService(self)
         self._access_service.status_changed.connect(self._on_access_status_changed)
         self._access_service.start()
 
     def _on_access_status_changed(self, status, message, error):
-        if self._access_dialog is None:
+        if self._access_overlay is None:
             return
 
         if status == AccessStatus.UNLOCKED:
-            if self._access_dialog.isVisible():
-                self._access_dialog.show_unlocked()
+            self.stack.setCurrentWidget(self.tabs)
             self.tabs.setEnabled(True)
+            self.statusBar().show()
             if not self._startup_checks_done:
                 self._startup_checks_done = True
                 QTimer.singleShot(0, self._run_startup_checks)
@@ -85,6 +88,7 @@ class MainWindow(QMainWindow):
             return
 
         self.tabs.setEnabled(False)
+        self.statusBar().hide()
         if status != self._last_access_status and status in (
             AccessStatus.LOCKED,
             AccessStatus.UNVERIFIED,
@@ -93,20 +97,17 @@ class MainWindow(QMainWindow):
         self._last_access_status = status
 
         if status == AccessStatus.LOCKED:
-            self._access_dialog.show_locked(message)
+            self._access_overlay.show_locked(message)
         elif status == AccessStatus.UNVERIFIED:
-            self._access_dialog.show_unverified(error)
+            self._access_overlay.show_unverified(error)
         else:
-            self._access_dialog.show_verifying()
+            self._access_overlay.show_verifying()
 
-        if not self._access_dialog.isVisible():
-            self._access_dialog.show()
-        self._access_dialog.raise_()
-        self._access_dialog.activateWindow()
+        self.stack.setCurrentWidget(self._access_overlay)
 
     def _on_access_check_requested(self):
-        if self._access_service is not None and self._access_dialog is not None:
-            self._access_dialog.set_checking()
+        if self._access_service is not None and self._access_overlay is not None:
+            self._access_overlay.set_checking()
             self._access_service.check_now()
 
     def _cancel_running_work(self):
@@ -277,7 +278,9 @@ class MainWindow(QMainWindow):
 
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
-        layout.addWidget(self.tabs)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.tabs)
+        layout.addWidget(self.stack)
 
         self.apply_theme(self.config.get("theme", THEME_LIGHT))
 
@@ -305,8 +308,8 @@ class MainWindow(QMainWindow):
             self.review_tab.apply_theme(theme_name)
         if hasattr(self, "settings_tab"):
             self.settings_tab.apply_theme(theme_name)
-        if self._access_dialog is not None:
-            self._access_dialog.apply_theme(theme_name)
+        if self._access_overlay is not None:
+            self._access_overlay.apply_theme(theme_name)
         if self.statusBar():
             p = get_palette_dict(theme_name)
             self.statusBar().setStyleSheet(f"background-color: {p['bg_window']}; color: {p['text_secondary']}; font-weight: 500; border-top: 1px solid {p['border']};")
@@ -431,9 +434,6 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if self._access_service is not None:
             self._access_service.stop()
-        if self._access_dialog is not None:
-            self._access_dialog.allow_close()
-            self._access_dialog.close()
 
         # Guarantee unsaved session is safely persisted before closing
         try:
