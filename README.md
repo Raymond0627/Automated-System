@@ -16,7 +16,7 @@ Automatically extracts document dates from PDFs using OCR and renames files acco
 
 ### Option A — Installer (recommended for end users)
 
-Run `Output\LumeedQScan_Setup_1.11.0.exe` and follow the wizard. It installs to
+Run `Output\LumeedQScan_Setup_1.11.1.exe` and follow the wizard. It installs to
 `C:\Program Files\LumeedQScan`, bundles Tesseract OCR, and adds Start Menu /
 optional Desktop shortcuts. User data (config and sessions) is stored in
 `%APPDATA%\LumeedQScan`.
@@ -46,7 +46,7 @@ build.bat
 ```
 
 This rebuilds the PyInstaller package, bundles Tesseract, and compiles
-`Output\LumeedQScan_Setup_1.11.0.exe` via `installer.iss`.
+`Output\LumeedQScan_Setup_1.11.1.exe` via `installer.iss`.
 
 ## Automatic updates
 
@@ -79,6 +79,8 @@ configured in the admin page (10 seconds to 5 minutes; default **15 seconds**).
 - The check log is written to `%APPDATA%\LumeedQScan\access.log`.
 - The admin page for the switch lives at `admin.html` on the Lumeed Central
   Portal and uses Firebase email/password sign-in.
+- Version 1.11.1 makes the lock screen cover the entire QScan window and
+  removes the console/CMD window from the packaged app.
 
 ## Project Structure
 

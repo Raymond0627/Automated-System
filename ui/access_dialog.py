@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, QEvent, pyqtSignal
 from PyQt6.QtGui import QFont, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
@@ -35,6 +35,11 @@ class AccessDialog(QDialog):
 
     def _setup_ui(self) -> None:
         self.setWindowTitle("Lumeed QScan — Access")
+        self.setWindowFlags(
+            Qt.WindowType.Dialog
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+        )
         self.setModal(True)
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.setMinimumSize(580, 450)
@@ -239,11 +244,27 @@ class AccessDialog(QDialog):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._cover_parent()
         parent = self.parent()
         if parent is not None:
-            try:
-                self.move(parent.frameGeometry().center() - self.rect().center())
-            except Exception:
-                pass
+            parent.installEventFilter(self)
         self.raise_()
         self.activateWindow()
+
+    def _cover_parent(self) -> None:
+        parent = self.parent()
+        if parent is None:
+            return
+        try:
+            self.setGeometry(parent.frameGeometry())
+        except Exception:
+            pass
+
+    def eventFilter(self, obj, event):
+        if (
+            obj is self.parent()
+            and self.isVisible()
+            and event.type() in (QEvent.Type.Resize, QEvent.Type.Move)
+        ):
+            self._cover_parent()
+        return super().eventFilter(obj, event)
