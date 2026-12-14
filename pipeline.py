@@ -11,7 +11,11 @@ from datetime import date, datetime
 from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass, asdict, field
 
-from date_extractor import extract_document_date, DateResult
+from date_extractor import (
+    extract_document_date,
+    apply_file_modified_date,
+    DateResult,
+)
 from auto_qc import run_qc_on_pdf, detect_docsep_flag
 from company_extractor import get_company_name_for_filename
 import manifest as manifest_store
@@ -42,6 +46,9 @@ class Document:
     # Folder path of this PDF relative to the input root ("" when the PDF sits
     # directly in the input root). Used by the "mirror" output layout.
     rel_dir: str = ""
+    # Captured at scan time, before any output copy changes the timestamp.
+    file_modified: Optional[date] = None
+    page_count: int = 0
 
 
 @dataclass
@@ -64,6 +71,7 @@ class PipelineConfig:
         division_code: str = "",
         document_date_enabled: bool = False,
         uppercase_filenames: bool = True,
+        use_file_modified_date: bool = False,
     ):
         self.input_root = Path(input_root)
         self.output_root = Path(output_root)
@@ -90,6 +98,7 @@ class PipelineConfig:
         # neither scanned nor written into the output filename.
         self.document_date_enabled = document_date_enabled
         self.uppercase_filenames = uppercase_filenames
+        self.use_file_modified_date = use_file_modified_date
         self.audit_enabled = True
         self.render_dpi = 150
         self.keep_input_structure = False
@@ -262,12 +271,19 @@ def parse_folder_structure(root: Path, division_code: str = "", progress_callbac
                     if any(part.lower() in SKIP_NAMES for part in rel_parts[:-1]):
                         continue
                     rel_dir_parts = rel_parts[:-1]
+                    try:
+                        file_modified = date.fromtimestamp(
+                            entry.stat(follow_symlinks=False).st_mtime
+                        )
+                    except OSError:
+                        file_modified = None
                     documents.append(Document(
                         original_path=entry.path,
                         division_code=division_code,
                         company_name="",
                         original_filename=name,
                         rel_dir="/".join(rel_dir_parts),
+                        file_modified=file_modified,
                     ))
 
     if not documents:
@@ -290,13 +306,25 @@ def extract_dates_for_batch(batch: DivisionBatch, config: PipelineConfig) -> Non
             # Module 2: Date extraction (blank detection runs inside, no early exit).
             # The date scan itself is skipped when the Document date setting is
             # off; blank detection and the OCR text still run for company/blank use.
+            use_file_date = (
+                getattr(config, "use_file_modified_date", False)
+                and getattr(config, "document_date_enabled", False)
+                and doc.file_modified is not None
+            )
             result = extract_document_date(
                 doc.original_path,
                 config.page_index,
                 engine=config.ocr_engine,
                 docsep_pages=doc.docsep_pages,
-                include_date=getattr(config, "document_date_enabled", False),
+                include_date=(
+                    getattr(config, "document_date_enabled", False)
+                    and not use_file_date
+                ),
             )
+            if use_file_date:
+                result = apply_file_modified_date(
+                    result, doc.original_path, doc.file_modified
+                )
             doc.date_result = result
             doc.blank_pages = result.blank_pages or []
 
@@ -304,6 +332,7 @@ def extract_dates_for_batch(batch: DivisionBatch, config: PipelineConfig) -> Non
             import fitz
             try:
                 _doc = fitz.open(doc.original_path)
+                doc.page_count = len(_doc)
                 page_texts = [{"page_text": _doc[i].get_text().strip(), "page_idx": i} for i in range(len(_doc))]
                 _doc.close()
             except Exception:
@@ -912,6 +941,7 @@ if __name__ == "__main__":
             earliest_year=cfg.get("earliest_year", 1990),
             ocr_engine=cfg.get("ocr_engine", "tesseract"),
             document_date_enabled=cfg.get("document_date_enabled", False),
+            use_file_modified_date=cfg.get("use_file_modified_date", False),
         )
         config.enable_qc = cfg.get("enable_qc", None)
         config.enable_docsep_removal = cfg.get("enable_docsep_removal", True)

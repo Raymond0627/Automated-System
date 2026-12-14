@@ -374,6 +374,7 @@ class MainWindow(QMainWindow):
             "qc_rotation_enabled": False,
             "rename_enabled": False,
             "document_date_enabled": False,
+            "use_file_modified_date": False,
             "audit_enabled": True,
             "render_dpi": 200,
             "max_workers": 2,

@@ -1,5 +1,6 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from pathlib import Path
 from typing import Optional, List
 import re
 import gc
@@ -43,6 +44,47 @@ class DateResult:
     needs_review: bool = False
     top_candidates: List[DateCandidate] = field(default_factory=list)
     page_texts: List[str] = field(default_factory=list)
+
+
+def apply_file_modified_date(
+    result: Optional[DateResult],
+    pdf_path: str,
+    file_modified: Optional[date] = None,
+) -> DateResult:
+    """Return ``result`` with the original file's Date modified as its date.
+
+    This is the Windows Explorer "Date modified" value captured at scan time.
+    It is intentionally a post-processing override so the normal blank-page,
+    company and QC passes keep running unchanged.
+    """
+    if file_modified is None:
+        try:
+            file_modified = date.fromtimestamp(Path(pdf_path).stat().st_mtime)
+        except (OSError, ValueError):
+            return result or DateResult(
+                date=None,
+                confidence=0,
+                method="tesseract_heuristic",
+                candidates=[],
+                raw_ocr_text="",
+            )
+
+    if result is None:
+        return DateResult(
+            date=file_modified,
+            confidence=100,
+            method="file_modified",
+            candidates=[],
+            raw_ocr_text="",
+        )
+
+    return replace(
+        result,
+        date=file_modified,
+        confidence=100,
+        method="file_modified",
+        needs_review=False,
+    )
 
 
 DATE_PATTERNS = [

@@ -693,6 +693,21 @@ class SettingsTab(QWidget):
         self.document_date_check.toggled.connect(self._toggle_date_format)
         format_col.addWidget(self.document_date_check)
 
+        self.file_modified_date_check = QCheckBox(
+            "Use Windows Date modified as document date"
+        )
+        self.file_modified_date_check.setToolTip(
+            "Uses the original file's Date modified (as shown in Explorer) "
+            "instead of OCR for the filename date."
+        )
+        self.file_modified_date_check.setChecked(
+            self.config.get("use_file_modified_date", False)
+        )
+        self.file_modified_date_check.setEnabled(
+            self.document_date_check.isChecked()
+        )
+        format_col.addWidget(self.file_modified_date_check)
+
         self.uppercase_filenames_check = QCheckBox("Auto-capitalize output filename (ALL UPPERCASE)")
         self.uppercase_filenames_check.setChecked(self.config.get("uppercase_filenames", True))
         self.uppercase_filenames_check.toggled.connect(lambda: self._toggle_date_format(self.document_date_check.isChecked()))
@@ -1013,6 +1028,8 @@ class SettingsTab(QWidget):
     def _toggle_date_format(self, enabled: bool):
         self.pattern_label.setText(self._dated_pattern if enabled else self._dateless_pattern)
         self.example_label.setText(self._dated_example if enabled else self._dateless_example)
+        if hasattr(self, "file_modified_date_check"):
+            self.file_modified_date_check.setEnabled(enabled)
 
     def _persist_config(self):
         config_file = DATA_DIR / "config.json"
@@ -1047,6 +1064,7 @@ class SettingsTab(QWidget):
         self.config["review_window_low"] = REFILL_AT
         self.config["output_layout"] = self.layout_combo.currentData()
         self.config["document_date_enabled"] = self.document_date_check.isChecked()
+        self.config["use_file_modified_date"] = self.file_modified_date_check.isChecked()
         self.config["uppercase_filenames"] = self.uppercase_filenames_check.isChecked()
         self.config["enable_qc"] = self.enable_qc_check.isChecked()
         self.config["enable_docsep_removal"] = self.enable_docsep.isChecked()

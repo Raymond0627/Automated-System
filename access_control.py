@@ -25,6 +25,9 @@ from typing import Any, Optional
 
 
 PROJECT_ID = "control-app-a4535"
+# Firebase Web API keys are public client identifiers, not secrets. Firestore
+# rules allow public reads and deny every unauthenticated write; only signed-in
+# portal admins can change control documents.
 API_KEY = "AIzaSyCvhyPgif3Kp7FVr4p4hAN9P673oTHeAnE"
 COLLECTION = "lumeed_app_control"
 APP_ID = "qscan"

@@ -26,6 +26,8 @@ from .styles import (
     get_palette_dict, get_stat_card_style, get_dashboard_card_style,
     get_badge_pill_style, THEME_DARK
 )
+from .monthly_summary_card import MonthlySummaryCard
+from monthly_summary import build_monthly_summary
 
 
 class ScanWorker(QThread):
@@ -152,6 +154,10 @@ class DashboardTab(QWidget):
         self._compare_worker = None
         self._processed_paths = set()
 
+        # Monthly summary rows keyed by original input path. Documents appear
+        # after Scan Folder; page counts are filled in by Run Pipeline.
+        self._monthly_docs = {}
+
         # Review-window backpressure: the pipeline parks while the Review tab
         # holds too many unreviewed documents and refills once it drains.
         self.review_tab = None
@@ -241,6 +247,12 @@ class DashboardTab(QWidget):
         kpi_row.addWidget(self.kpi_flagged)
         kpi_row.addWidget(self.kpi_errors)
         main_layout.addLayout(kpi_row)
+
+        # -------------------------------------------------------------
+        # 2b. Monthly Scan Summary (by original file Date modified)
+        # -------------------------------------------------------------
+        self.monthly_card = MonthlySummaryCard(theme)
+        main_layout.addWidget(self.monthly_card)
 
         # -------------------------------------------------------------
         # 3. Modern Folder Setup & Pipeline Control Card
@@ -454,6 +466,8 @@ class DashboardTab(QWidget):
         self.config["output_root"] = ""
         self.config["flagged_root"] = ""
         self.scan_label.setText("")
+        self._monthly_docs = {}
+        self.monthly_card.clear()
         self._clear_log()
         self._set_status_pill("idle", "IDLE")
         self.progress_bar.setValue(0)
@@ -506,6 +520,8 @@ class DashboardTab(QWidget):
             self.config_card.setStyleSheet(card_style)
         if hasattr(self, "log_card"):
             self.log_card.setStyleSheet(card_style)
+        if hasattr(self, "monthly_card"):
+            self.monthly_card.apply_theme(theme_name)
 
         # KPI tiles
         if hasattr(self, "kpi_total"):
@@ -862,14 +878,28 @@ class DashboardTab(QWidget):
     def _on_scan_done(self, batches: list, division_code: str):
         companies_set = set()
         pdfs = 0
+        all_docs = []
         for b in batches:
             for doc in b.documents:
                 pdfs += 1
+                all_docs.append(doc)
                 companies_set.add((b.division_code, doc.company_name))
         companies = len(companies_set)
 
         self._stat_total = pdfs
         self._update_kpi_cards()
+        self._monthly_docs = {
+            str(doc.original_path): {
+                "file_modified": doc.file_modified,
+                "page_count": int(doc.page_count or 0),
+                "pages_known": False,
+            }
+            for doc in all_docs
+        }
+        self.monthly_card.set_rows(
+            build_monthly_summary(list(self._monthly_docs.values())),
+            pages_available=False,
+        )
 
         ocr = self.config.get("ocr_engine", "tesseract")
         thresh = self.config.get("confidence_threshold", 20)
@@ -1085,6 +1115,7 @@ class DashboardTab(QWidget):
         self.pipeline_thread.doc_processed.connect(self._on_doc_processed)
         self.pipeline_thread.doc_completed.connect(self._on_doc_completed)
         self.pipeline_thread.scan_plan.connect(self._on_scan_plan)
+        self.pipeline_thread.monthly_summary_ready.connect(self._on_monthly_summary)
         self.pipeline_thread.start()
         self._sync_review_gate()
 
@@ -1095,10 +1126,40 @@ class DashboardTab(QWidget):
         self._scan_plan = list(paths)
         self._stat_total = len(self._scan_plan)
         self._update_kpi_cards()
+        # A run started on a different folder must not merge the previous
+        # folder's monthly snapshot into this run.
+        if self._monthly_docs and not (
+            set(self._monthly_docs) & set(self._scan_plan)
+        ):
+            self._monthly_docs = {}
+            self.monthly_card.clear()
         # The plan is now known: drop any review docs that belong to an older
         # folder/session so they cannot starve this run's window.
         self._sync_review_gate()
         self._emit_state_changed()
+
+    def _on_monthly_summary(self, items):
+        if not self._is_current_pipeline_sender():
+            return
+
+        # Merge page counts into the scan snapshot so a resumed or limited run
+        # never drops documents that were already counted by Scan Folder.
+        for item in items or []:
+            path = str(item.get("original_path") or "")
+            if not path:
+                continue
+            existing = self._monthly_docs.get(path, {})
+            self._monthly_docs[path] = {
+                "file_modified": item.get("file_modified") or existing.get("file_modified"),
+                "page_count": int(item.get("page_count") or 0),
+                "pages_known": True,
+            }
+
+        rows = build_monthly_summary(list(self._monthly_docs.values()))
+        pages_available = bool(self._monthly_docs) and all(
+            doc.get("pages_known") for doc in self._monthly_docs.values()
+        )
+        self.monthly_card.set_rows(rows, pages_available=pages_available)
 
     def resume_scan(self, scan_info, rt):
         if self.pipeline_thread and self.pipeline_thread.isRunning():
@@ -1148,6 +1209,7 @@ class DashboardTab(QWidget):
         self.pipeline_thread.error_signal.connect(self._on_error)
         self.pipeline_thread.doc_processed.connect(self._on_doc_processed)
         self.pipeline_thread.doc_completed.connect(self._on_doc_completed)
+        self.pipeline_thread.monthly_summary_ready.connect(self._on_monthly_summary)
         self.pipeline_thread.start()
         self._sync_review_gate()
 

@@ -11,12 +11,14 @@ Automatically extracts document dates from PDFs using OCR and renames files acco
 - **Duplicate & Delete**: Right-click a document to duplicate (Ctrl+D) or delete (Ctrl+Z to undo)
 - **Auto-Create Output**: If Output is left blank, it is created inside the input folder on Scan/Run
 - **Optional Document Date**: Untick *Document date in filename* on the Settings tab to rename as `0001_003_COMPANY.pdf`, skip the date scan, and hide the date corrector
+- **Windows Date Modified**: Optionally use the original file's *Date modified* (as shown in Explorer) as the document date, with no OCR date guessing
+- **Monthly Scan Summary**: Dashboard card groups scanned PDFs by file month, showing document/page totals with CSV export
 
 ## Installation
 
 ### Option A — Installer (recommended for end users)
 
-Run `Output\LumeedQScan_Setup_1.11.2.exe` and follow the wizard. It installs to
+Run `Output\LumeedQScan_Setup_1.11.3.exe` and follow the wizard. It installs to
 `C:\Program Files\LumeedQScan`, bundles Tesseract OCR, and adds Start Menu /
 optional Desktop shortcuts. User data (config and sessions) is stored in
 `%APPDATA%\LumeedQScan`.

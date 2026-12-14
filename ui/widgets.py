@@ -664,6 +664,7 @@ class PipelineThread(QThread):
     doc_processed = pyqtSignal(str, dict)
     scan_plan = pyqtSignal(list)
     doc_completed = pyqtSignal(str, str)
+    monthly_summary_ready = pyqtSignal(list)
 
     def __init__(
         self,
@@ -708,6 +709,7 @@ class PipelineThread(QThread):
             pipeline_config.enable_blank_removal = self.config.get("enable_blank_removal", True)
             pipeline_config.rename_enabled = self.config.get("rename_enabled", True)
             pipeline_config.document_date_enabled = self.config.get("document_date_enabled", False)
+            pipeline_config.use_file_modified_date = self.config.get("use_file_modified_date", False)
             pipeline_config.audit_enabled = self.config.get("audit_enabled", True)
             pipeline_config.qc_rotation_enabled = self.config.get("qc_rotation_enabled", False)
             pipeline_config.output_layout = self.config.get("output_layout", "flat")
@@ -1059,6 +1061,26 @@ class PipelineThread(QThread):
             summary = f"--- Done: {confirmed_count} confirmed, {flagged_count} flagged, {errors} errors"
             summary += " ---"
             self.log_message.emit(summary)
+
+            monthly_inputs = []
+            for info in doc_infos:
+                path = info["original_path"]
+                doc = info.get("_doc")
+                modified = getattr(doc, "file_modified", None) if doc is not None else None
+                if modified is None:
+                    try:
+                        modified = date.fromtimestamp(os.path.getmtime(path))
+                    except OSError:
+                        modified = None
+                worker_result = results_by_path.get(path) or {}
+                pages = worker_result.get("total_pages", 0) or 0
+                monthly_inputs.append({
+                    "original_path": path,
+                    "file_modified": modified,
+                    "page_count": int(pages),
+                })
+            self.monthly_summary_ready.emit(monthly_inputs)
+
             self.progress.emit("Complete!", 100)
             self.finished_signal.emit(flagged)
 
