@@ -16,7 +16,7 @@ Automatically extracts document dates from PDFs using OCR and renames files acco
 
 ### Option A — Installer (recommended for end users)
 
-Run `Output\LumeedQScan_Setup_1.9.1.exe` and follow the wizard. It installs to
+Run `Output\LumeedQScan_Setup_1.11.0.exe` and follow the wizard. It installs to
 `C:\Program Files\LumeedQScan`, bundles Tesseract OCR, and adds Start Menu /
 optional Desktop shortcuts. User data (config and sessions) is stored in
 `%APPDATA%\LumeedQScan`.
@@ -46,7 +46,39 @@ build.bat
 ```
 
 This rebuilds the PyInstaller package, bundles Tesseract, and compiles
-`Output\LumeedQScan_Setup_1.9.1.exe` via `installer.iss`.
+`Output\LumeedQScan_Setup_1.11.0.exe` via `installer.iss`.
+
+## Automatic updates
+
+QScan checks the latest public GitHub release at startup and from
+**Settings → Check for Updates**.
+
+- When a newer version exists, a dialog shows the version and release notes.
+- **Update Now** downloads the installer, runs it silently, and restarts QScan.
+- **Remind Me Later** closes the prompt; that exact version is not offered
+  automatically again for 24 hours. The red update indicator stays visible so
+  the user can open it manually.
+- The update indicator in the Dashboard header is red when an update is ready
+  and opens the same dialog when clicked.
+
+## Remote access control (kill switch)
+
+Starting with 1.11.0, QScan verifies its access status with the Lumeed Control
+Firebase project (`control-app-a4535`) at launch and then at the check interval
+configured in the admin page (10 seconds to 5 minutes; default **15 seconds**).
+
+- **Internet is required at launch.** If the status cannot be verified, QScan
+  shows an access screen with **Check again** and does not allow any work.
+- If an administrator locks QScan, the next check shows the full-screen lock,
+  cancels a running pipeline/scan, and disables every tab. With the default
+  interval this happens within about 15 seconds; **10 seconds** is the fastest
+  setting.
+- Unlocking clears the lock automatically; no reinstall is needed.
+- A running app tolerates up to five minutes of continuous failed checks before
+  it blocks, so a brief Wi-Fi drop does not stop a working session.
+- The check log is written to `%APPDATA%\LumeedQScan\access.log`.
+- The admin page for the switch lives at `admin.html` on the Lumeed Central
+  Portal and uses Firebase email/password sign-in.
 
 ## Project Structure
 

@@ -1,6 +1,7 @@
 import json
 import sys
 import shutil
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from PyQt6.QtWidgets import (
@@ -18,6 +19,9 @@ from .dashboard_tab import DashboardTab
 from .review_tab import ReviewTab
 from .settings_tab import SettingsTab
 from .update_dialog import UpdateDialog
+from .access_dialog import AccessDialog
+from .access_service import AccessControlService
+from access_control import AccessStatus
 from updater import UpdateCheckWorker
 from version import __version__
 from session import set_scan_info, derive_scan_info
@@ -34,18 +38,91 @@ class MainWindow(QMainWindow):
         self._startup_checks_done = False
         self._update_info = None
         self._manual_update_check = False
+        self._auto_update_prompt = False
         self._update_worker = None
+        self._access_started = False
+        self._access_service = None
+        self._access_dialog = None
+        self._last_access_status = AccessStatus.VERIFYING
         self._setup_ui()
 
     def showEvent(self, event):
         super().showEvent(event)
-        if not self._startup_checks_done:
-            self._startup_checks_done = True
+        if not self._access_started:
+            self._access_started = True
             self.tabs.setCurrentIndex(0)
-            # Defer popups so the main window and dashboard are fully rendered and painted on screen first
-            QTimer.singleShot(350, self._run_startup_checks)
+            # Keep the main UI inert until the control server answers.
+            self.tabs.setEnabled(False)
+            QTimer.singleShot(0, self._start_access_control)
+
+    def _start_access_control(self):
+        if self._access_dialog is not None:
+            return
+
+        self._access_dialog = AccessDialog(
+            self.config.get("theme", THEME_LIGHT), self
+        )
+        self._access_dialog.check_requested.connect(self._on_access_check_requested)
+        self._access_dialog.show_verifying()
+        self._access_dialog.show()
+
+        self._access_service = AccessControlService(self)
+        self._access_service.status_changed.connect(self._on_access_status_changed)
+        self._access_service.start()
+
+    def _on_access_status_changed(self, status, message, error):
+        if self._access_dialog is None:
+            return
+
+        if status == AccessStatus.UNLOCKED:
+            if self._access_dialog.isVisible():
+                self._access_dialog.show_unlocked()
+            self.tabs.setEnabled(True)
+            if not self._startup_checks_done:
+                self._startup_checks_done = True
+                QTimer.singleShot(0, self._run_startup_checks)
+            self._last_access_status = status
+            return
+
+        self.tabs.setEnabled(False)
+        if status != self._last_access_status and status in (
+            AccessStatus.LOCKED,
+            AccessStatus.UNVERIFIED,
+        ):
+            self._cancel_running_work()
+        self._last_access_status = status
+
+        if status == AccessStatus.LOCKED:
+            self._access_dialog.show_locked(message)
+        elif status == AccessStatus.UNVERIFIED:
+            self._access_dialog.show_unverified(error)
+        else:
+            self._access_dialog.show_verifying()
+
+        if not self._access_dialog.isVisible():
+            self._access_dialog.show()
+        self._access_dialog.raise_()
+        self._access_dialog.activateWindow()
+
+    def _on_access_check_requested(self):
+        if self._access_service is not None and self._access_dialog is not None:
+            self._access_dialog.set_checking()
+            self._access_service.check_now()
+
+    def _cancel_running_work(self):
+        try:
+            if hasattr(self, "dashboard_tab"):
+                self.dashboard_tab.cancel_pipeline()
+                scan_worker = getattr(self.dashboard_tab, "_scan_worker", None)
+                if scan_worker is not None and scan_worker.isRunning():
+                    scan_worker.cancel()
+        except Exception:
+            pass
 
     def _run_startup_checks(self):
+        if self._access_service is None or self._access_service.is_blocked:
+            return
+
         # 1. First check if an unsaved session exists to restore
         restored = self.review_tab._restore_session_if_present()
         # 2. If no session was restored, check if first run setup is needed
@@ -58,11 +135,14 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(2500, self._check_for_updates_background)
 
     def _check_for_updates_background(self, manual: bool = False):
+        if self._access_service is not None and self._access_service.is_blocked:
+            return
         if self._update_worker and self._update_worker.isRunning():
             if manual:
                 self._manual_update_check = True
             return
         self._manual_update_check = manual
+        self._auto_update_prompt = not manual
         self.dashboard_tab.set_update_checking()
         if manual:
             self.statusBar().showMessage("Checking for updates...", 4000)
@@ -79,6 +159,8 @@ class MainWindow(QMainWindow):
             self._check_for_updates_background(manual=True)
 
     def _on_update_available(self, version_tag: str, notes: str, download_url: str):
+        auto_prompt = self._auto_update_prompt
+        self._auto_update_prompt = False
         self._update_info = (version_tag, notes, download_url)
         self.dashboard_tab.set_update_available(True, version_tag)
         self.statusBar().showMessage(
@@ -88,8 +170,15 @@ class MainWindow(QMainWindow):
         if self._manual_update_check:
             self._manual_update_check = False
             self._show_update_dialog(version_tag, notes, download_url)
+        elif auto_prompt and not self._is_update_skipped(version_tag):
+            QTimer.singleShot(
+                0,
+                lambda v=version_tag, n=notes, u=download_url:
+                    self._show_update_dialog(v, n, u),
+            )
 
     def _on_update_none(self):
+        self._auto_update_prompt = False
         self._update_info = None
         self.dashboard_tab.set_update_available(False)
         if self._manual_update_check:
@@ -99,6 +188,7 @@ class MainWindow(QMainWindow):
             )
 
     def _on_update_failed(self, err_msg: str):
+        self._auto_update_prompt = False
         if self._update_info:
             self.dashboard_tab.set_update_available(True, self._update_info[0])
         else:
@@ -108,8 +198,34 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Could not check for updates", 5000)
 
     def _show_update_dialog(self, version_tag: str, notes: str, download_url: str):
+        if self._access_service is not None and self._access_service.is_blocked:
+            return
         dialog = UpdateDialog(version_tag, notes, download_url, parent=self)
         dialog.exec()
+        if not getattr(dialog, "update_started", False):
+            self._record_update_skip(version_tag)
+
+    def _is_update_skipped(self, version_tag: str) -> bool:
+        if self.config.get("skipped_update_version") != version_tag:
+            return False
+        raw = self.config.get("skipped_update_at")
+        if not raw:
+            return False
+        try:
+            when = datetime.fromisoformat(raw)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            return datetime.now(timezone.utc) - when < timedelta(hours=24)
+        except Exception:
+            return False
+
+    def _record_update_skip(self, version_tag: str):
+        self.config["skipped_update_version"] = version_tag
+        self.config["skipped_update_at"] = datetime.now(timezone.utc).isoformat()
+        try:
+            self.dashboard_tab._save_config()
+        except Exception:
+            pass
 
     def _setup_ui(self):
         self.setWindowTitle(f"Lumeed QScan v{__version__}")
@@ -189,6 +305,8 @@ class MainWindow(QMainWindow):
             self.review_tab.apply_theme(theme_name)
         if hasattr(self, "settings_tab"):
             self.settings_tab.apply_theme(theme_name)
+        if self._access_dialog is not None:
+            self._access_dialog.apply_theme(theme_name)
         if self.statusBar():
             p = get_palette_dict(theme_name)
             self.statusBar().setStyleSheet(f"background-color: {p['bg_window']}; color: {p['text_secondary']}; font-weight: 500; border-top: 1px solid {p['border']};")
@@ -311,6 +429,12 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(0)
 
     def closeEvent(self, event):
+        if self._access_service is not None:
+            self._access_service.stop()
+        if self._access_dialog is not None:
+            self._access_dialog.allow_close()
+            self._access_dialog.close()
+
         # Guarantee unsaved session is safely persisted before closing
         try:
             if hasattr(self, "review_tab"):
@@ -321,6 +445,8 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def _on_pipeline_finished(self):
+        if self._access_service is not None and self._access_service.is_blocked:
+            return
         if hasattr(self, "review_tab"):
             self.review_tab._start_reviewed_scan()
             if self.review_tab.active_tab != "reviewed":

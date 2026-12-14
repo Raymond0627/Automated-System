@@ -21,6 +21,7 @@ class UpdateDialog(QDialog):
         self.release_notes = release_notes
         self.download_url = download_url
         self._download_worker = None
+        self.update_started = False
 
         self._setup_ui()
 
@@ -99,6 +100,7 @@ class UpdateDialog(QDialog):
         layout.addLayout(self.btn_layout)
 
     def _start_download(self):
+        self.update_started = True
         self.update_btn.setEnabled(False)
         self.update_btn.hide()
         self.cancel_btn.setText("Cancel Download")

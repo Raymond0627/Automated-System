@@ -4,6 +4,7 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QColor, QFont, QIcon, QPalette
+from PyQt6.QtNetwork import QNetworkProxyFactory
 
 if not getattr(sys, 'frozen', False):
     sys.path.insert(0, str(Path(__file__).parent))
@@ -29,6 +30,7 @@ def _get_initial_theme() -> str:
 def main():
     configure_tesseract()
     app = QApplication(sys.argv)
+    QNetworkProxyFactory.setUseSystemConfiguration(True)
     theme = _get_initial_theme()
     app.setStyleSheet(get_theme_stylesheet(theme))
     app.setPalette(get_theme_palette(theme))
